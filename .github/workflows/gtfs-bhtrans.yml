@@ -1,0 +1,52 @@
+# .github/workflows/gtfs-bhtrans.yml
+# Roda o Update-GtfsBhtrans-Cloud.ps1 todos os dias e guarda o resultado no bucket (Cloudflare R2).
+name: GTFS BHTrans (diário)
+
+on:
+  schedule:
+    # Horário em UTC e "melhor esforço" (pode atrasar). Evite minuto :00, que é o mais congestionado.
+    - cron: '17 9 * * *'          # 09:17 UTC = 06:17 em Brasília
+  workflow_dispatch:               # permite rodar manualmente pela aba Actions
+    inputs:
+      force:
+        description: 'Reprocessar mesmo sem versão nova (-Force)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read                   # o workflow só precisa ler o código do repositório
+
+concurrency:
+  group: gtfs-bhtrans              # nunca dois processamentos ao mesmo tempo
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar GDAL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gdal-bin
+          ogr2ogr --version
+
+      - name: Conferir ferramentas
+        run: |
+          pwsh --version
+          aws --version
+
+      - name: Atualizar GTFS e enviar para o bucket
+        shell: pwsh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          GTFS_BUCKET: ${{ vars.R2_BUCKET }}
+          GTFS_S3_ENDPOINT: https://${{ vars.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          $params = @{}
+          if ('${{ inputs.force }}' -eq 'true') { $params.Force = $true }
+          ./Update-GtfsBhtrans-Cloud.ps1 @params
