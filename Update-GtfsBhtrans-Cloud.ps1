@@ -1,13 +1,12 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
     Baixa o GTFS estático da BHTrans (Belo Horizonte) quando existe uma versão nova,
     gera um GeoPackage pronto para o QGIS e guarda tudo em um bucket S3-compatível
-    (Cloudflare R2, Backblaze B2, AWS S3...) em vez do disco local.
+    (Cloudflare R2, Backblaze B2, AWS S3...).
 
     MODO NUVEM (-Bucket informado): todo o processamento acontece numa pasta temporária
     que é apagada no final; ZIP, GeoPackage e o estado da última versão ficam no bucket.
-    Sem -Bucket o script se comporta como a versão local (pasta .\data).
 
 .DESCRIPTION
     Fluxo geral:
@@ -290,10 +289,13 @@ function Copy-FromCloud {
     if ($r.ExitCode -ne 0) { throw ("Falha ao baixar {0}:`n{1}" -f (Get-CloudUri $Key), $r.Output) }
 }
 
-# Cópia dentro do próprio bucket (sem reenviar o arquivo)
+# Cópia dentro do próprio bucket (sem reenviar o arquivo).
+# Usa s3api copy-object: o 'aws s3 cp' entre dois caminhos s3:// consulta tags (GetObjectTagging),
+# que o Cloudflare R2 não implementa; o copy-object faz só a cópia (limite de 5 GB por objeto).
 function Copy-WithinCloud {
     param([string]$FromKey, [string]$ToKey)
-    $r = Invoke-Aws @('s3', 'cp', (Get-CloudUri $FromKey), (Get-CloudUri $ToKey), '--only-show-errors')
+    $source = '{0}/{1}' -f $Bucket, (Get-CloudKey $FromKey)
+    $r = Invoke-Aws @('s3api', 'copy-object', '--bucket', $Bucket, '--key', (Get-CloudKey $ToKey), '--copy-source', $source)
     if ($r.ExitCode -ne 0) { throw ("Falha ao copiar {0} -> {1}:`n{2}" -f (Get-CloudUri $FromKey), (Get-CloudUri $ToKey), $r.Output) }
 }
 
